@@ -31,9 +31,7 @@ def run_training_loop(config: dict, logger: Logger, args: argparse.Namespace):
     ep_len = config["ep_len"] or env.spec.max_episode_steps
 
     discrete = isinstance(env.action_space, gym.spaces.Discrete)
-    assert (
-        not discrete
-    ), "SAC only supports continuous action spaces."
+    assert not discrete, "SAC only supports continuous action spaces."
 
     ob_shape = env.observation_space.shape
     ac_dim = env.action_space.shape[0]
@@ -61,9 +59,7 @@ def run_training_loop(config: dict, logger: Logger, args: argparse.Namespace):
         if step < config["random_steps"]:
             action = env.action_space.sample()
         else:
-            # TODO(Section 3.1): Select an action
-            action = None
-            # ENDTODO
+            action = agent.get_action(observation)
 
         # Step the environment and add the data to the replay buffer
         next_observation, reward, done, info = env.step(action)
@@ -76,20 +72,32 @@ def run_training_loop(config: dict, logger: Logger, args: argparse.Namespace):
         )
 
         if done:
-            logger.log({
-                "Train_EpisodeReturn": info["episode"]["r"],
-                "Train_EpisodeLen": info["episode"]["l"],
-            }, step)
+            logger.log(
+                {
+                    "Train_EpisodeReturn": info["episode"]["r"],
+                    "Train_EpisodeLen": info["episode"]["l"],
+                },
+                step,
+            )
             observation = env.reset()
         else:
             observation = next_observation
 
         # Train the agent
         if step >= config["training_starts"]:
-            # TODO(Section 3.1): Sample a batch of config["batch_size"] transitions from the replay buffer
-            batch = None
-            update_info = None
-            # ENDTODO
+            # Sample a batch of config["batch_size"] transitions from the replay buffer
+            batch = replay_buffer.sample(config["batch_size"])
+            batch = ptu.from_numpy(batch)
+
+            # train the agent
+            update_info = agent.update(
+                observations=batch["observations"],
+                actions=batch["actions"],
+                rewards=batch["rewards"],
+                next_observations=batch["next_observations"],
+                dones=batch["dones"],
+                step=step,
+            )
 
             # Logging
             if step % args.log_interval == 0:
@@ -153,9 +161,7 @@ def make_config(config_file: str) -> dict:
 
 
 def make_logger(config: dict, args: argparse.Namespace) -> Logger:
-    logdir = "{}_sd{}_{}".format(
-        config["log_name"], args.seed, time.strftime("%Y%m%d_%H%M%S")
-    )
+    logdir = "{}_sd{}_{}".format(config["log_name"], args.seed, time.strftime("%Y%m%d_%H%M%S"))
     logdir = os.path.join("exp", logdir)
     os.makedirs(logdir, exist_ok=True)
 
