@@ -74,12 +74,11 @@ class SoftActorCritic(nn.Module):
         # Automatic temperature tuning (Section 3.5)
         self.auto_tune_temperature = auto_tune_temperature
         if self.auto_tune_temperature:
-            # TODO(Section 3.5): Initialize log_alpha, alpha_optimizer, and target_entropy
+            # Initialize log_alpha, alpha_optimizer, and target_entropy
             # Hint: Initialize log_alpha to log(temperature) so alpha starts at the given temperature
-            self.log_alpha = None
-            self.alpha_optimizer = None
-            self.target_entropy = None
-            # ENDTODO
+            self.log_alpha = nn.Parameter(torch.as_tensor(temperature).log())
+            self.alpha_optimizer = torch.optim.Adam([self.log_alpha], lr=alpha_learning_rate)
+            self.target_entropy = -action_dim
 
         self.critic_loss = nn.MSELoss()
 
@@ -90,9 +89,9 @@ class SoftActorCritic(nn.Module):
         Get the current temperature value (either fixed or learned).
         """
         if self.auto_tune_temperature:
-            # TODO(Section 3.5): Return the current learned temperature
+            # Return the current learned temperature
             # skip here until we implement the temperature tuning
-            return None
+            return self.log_alpha.exp().detach().item()  # NOTE: important to detach so other updates don't interfere
             # ENDTODO
         else:
             return self.temperature
@@ -142,14 +141,13 @@ class SoftActorCritic(nn.Module):
         num_critic_networks, batch_size = next_qs.shape
         assert num_critic_networks == self.num_critic_networks
 
-        # TODO(Section 3.6): Implement the "min" backup strategy (clipped double-Q).
+        # Implement the "min" backup strategy (clipped double-Q).
         if self.target_critic_backup_type == "mean":
             next_qs = next_qs.mean(dim=0)
         elif self.target_critic_backup_type == "min":
-            next_qs = None
+            next_qs = next_qs.min(dim=0).values
         else:
             raise ValueError(f"Invalid critic backup strategy {self.target_critic_backup_type}")
-        # ENDTODO
 
         # If our backup strategy removed a dimension, add it back in explicitly
         # (assume the target for each critic will be the same)
@@ -240,9 +238,8 @@ class SoftActorCritic(nn.Module):
         # Compute log probabilities for alpha update (Section 3.5)
         log_prob = action_distribution.log_prob(action)
 
-        # TODO(Section 3.4): Compute the actor loss (replace the placeholder below)
+        # Compute the actor loss (replace the placeholder below). NOTE: literally max the q vals
         loss = -q_values.mean()
-        # ENDTODO
 
         return loss, torch.mean(self.entropy(action_distribution)), log_prob
 
@@ -283,9 +280,10 @@ class SoftActorCritic(nn.Module):
         if not self.auto_tune_temperature:
             return {}
 
-        # TODO(Section 3.5): Implement dual gradient descent for temperature tuning
-        alpha = None
-        alpha_loss = None
+        # Implement dual gradient descent for temperature tuning
+        alpha = self.log_alpha.exp()
+        entropy = -log_prob.detach()  # NOTE: single sample estimate
+        alpha_loss = alpha * (entropy - self.target_entropy).mean()
 
         self.alpha_optimizer.zero_grad()
         alpha_loss.backward()
@@ -295,7 +293,6 @@ class SoftActorCritic(nn.Module):
             "alpha": alpha.item(),
             "alpha_loss": alpha_loss.item(),
         }
-        # ENDTODO
 
     def update_target_critic(self):
         self.soft_update_target_critic(1.0)
